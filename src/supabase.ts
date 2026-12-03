@@ -551,6 +551,20 @@ export async function dbMarkAlertsRead(alertIds: string[]) {
   if (error) throw error;
 }
 
+export async function dbDeleteSale(sale: Row, updatedClient: Row | null) {
+  const sb = getSupabase();
+  if (!sb) return;
+  const { error } = await sb.from('sales').delete().eq('id', sale.id);
+  if (error) throw error;
+  if (updatedClient) {
+    const { error: cErr } = await sb
+      .from('clients')
+      .update({ balance: num(updatedClient.balance) })
+      .eq('id', updatedClient.id);
+    if (cErr) throw cErr;
+  }
+}
+
 export async function dbClearBusinessData() {
   const sb = getSupabase();
   if (!sb) return;
@@ -561,4 +575,9 @@ export async function dbClearBusinessData() {
   }
   const { error: alertErr } = await sb.from('read_alerts').delete().neq('alert_id', '');
   if (alertErr) throw alertErr;
+  const { data: leftover, error: checkErr } = await sb.from('sales').select('id').limit(1);
+  if (checkErr) throw checkErr;
+  if (leftover && leftover.length > 0) {
+    throw new Error('Database permissions prevented clearing sales rows. Check your account role or RLS policies.');
+  }
 }

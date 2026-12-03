@@ -92,6 +92,7 @@ import {
   dbUpdateUser,
   dbSaveSettings,
   dbMarkAlertsRead,
+  dbDeleteSale,
   dbClearBusinessData,
 } from './supabase';
 import './styles.css';
@@ -3052,7 +3053,7 @@ function App() {
                     <Download size={17} />
                     Download backup
                   </button>
-                  {['Owner', 'Admin'].includes(role) && (
+                  {['owner', 'admin'].includes(role.toLowerCase()) && (
                     <button className="text-btn danger" onClick={() => open('reset')}>
                       Clear test / business data
                     </button>
@@ -3843,14 +3844,85 @@ function App() {
                     </div>
                     <p className="invoice-thanks">Thank you for your business.</p>
                   </div>
-                  <div className="form-actions no-print">
-                    <button className="btn" onClick={() => setModal(null)}>
-                      Close
-                    </button>
-                    <button className="btn primary" onClick={() => window.print()}>
-                      <Printer size={17} />
-                      Print invoice
-                    </button>
+                  {error && (
+                    <div className="form-error no-print" role="alert">
+                      {error}
+                    </div>
+                  )}
+                  <div className="form-actions no-print" style={{ justifyContent: 'space-between' }}>
+                    {canEdit ? (
+                      confirmDeleteId === modal.sale.id ? (
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn danger-btn small"
+                            disabled={busy}
+                            onClick={async () => {
+                              try {
+                                setBusy(true);
+                                setError('');
+                                const due = round(modal.sale.total - modal.sale.paid);
+                                const targetClient = modal.sale.clientId
+                                  ? clients.find((c) => c.id === modal.sale.clientId)
+                                  : null;
+                                const updatedClient: Row | null =
+                                  targetClient && due > 0
+                                    ? {
+                                        ...targetClient,
+                                        balance: Math.max(0, round(targetClient.balance - due)),
+                                      }
+                                    : null;
+                                if (sbConfigured) await dbDeleteSale(modal.sale, updatedClient);
+                                commit(
+                                  {
+                                    ...data,
+                                    sales: allSales.filter((s) => s.id !== modal.sale.id),
+                                    clients: updatedClient
+                                      ? clients.map((c) =>
+                                          c.id === updatedClient.id ? updatedClient : c
+                                        )
+                                      : clients,
+                                  },
+                                  'Invoice deleted.'
+                                );
+                              } catch (err: any) {
+                                setError(err?.message || 'Could not delete invoice.');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            {busy ? 'Deleting...' : 'Confirm delete'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => setConfirmDeleteId(modal.sale.id)}
+                        >
+                          <Trash2 size={15} /> Delete
+                        </button>
+                      )
+                    ) : (
+                      <span />
+                    )}
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      <button className="btn" onClick={() => setModal(null)}>
+                        Close
+                      </button>
+                      <button className="btn primary" onClick={() => window.print()}>
+                        <Printer size={17} />
+                        Print invoice
+                      </button>
+                    </div>
                   </div>
                 </>
               )}
@@ -4066,6 +4138,7 @@ const AUTH_MIGRATION_VER = 'v3';
 
 function clearLegacySessionsAndCaches() {
   try {
+    localStorage.removeItem('izzah-demo-v1');
     if (localStorage.getItem(AUTH_MIGRATION_KEY) !== AUTH_MIGRATION_VER) {
       const legacyKeys = [
         'izzah-demo-v1',
