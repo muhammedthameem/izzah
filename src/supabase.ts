@@ -62,7 +62,7 @@ export function saveSupabaseConfig(url: string, anonKey: string) {
 
 export async function signInWithSupabase(email: string, password: string) {
   const sb = getSupabase();
-  if (!sb) throw new Error('Supabase is not configured yet.');
+  if (!sb) throw new Error('Cloud database is not configured yet.');
   const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
   if (error) throw error;
   return data.session;
@@ -70,7 +70,7 @@ export async function signInWithSupabase(email: string, password: string) {
 
 export async function signUpWithSupabase(name: string, email: string, password: string, role = 'Owner') {
   const sb = getSupabase();
-  if (!sb) throw new Error('Supabase is not configured yet.');
+  if (!sb) throw new Error('Cloud database is not configured yet.');
   const { data, error } = await sb.auth.signUp({
     email: email.trim(),
     password,
@@ -88,7 +88,7 @@ export async function createSupabaseUserAccount(payload: {
 }) {
   const { url, anonKey } = getSupabaseConfig();
   const sb = getSupabase();
-  if (!sb || !url || !anonKey) throw new Error('Supabase is not configured.');
+  if (!sb || !url || !anonKey) throw new Error('Cloud database is not configured.');
 
   // Use an isolated non-persisting client so creating a staff account does not replace the current owner session.
   const isolated = createClient(url, anonKey, {

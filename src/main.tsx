@@ -295,8 +295,30 @@ function App() {
 
   const [install, setInstall] = useState<any>(null);
   const [online, setOnline] = useState(navigator.onLine);
+  const [updateReady, setUpdateReady] = useState<string | null>(null);
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const [updatingApp, setUpdatingApp] = useState(false);
 
   const notify = (s: string) => setToast(s);
+
+  async function applyAppUpdate() {
+    setUpdatingApp(true);
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg?.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
+    } catch {
+      // proceed to reload
+    }
+    window.location.reload();
+  }
 
   const syncFromSupabase = async (activeSession?: any) => {
     const sb = getSupabase();
@@ -324,7 +346,7 @@ function App() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
       } catch {
-        setToast('Browser storage is full. Connect Supabase or export a JSON backup.');
+        setToast('Browser storage is full. Export a JSON backup from Settings.');
       }
     }
   }, [data, sbConfigured]);
@@ -348,7 +370,7 @@ function App() {
           await syncFromSupabase(session);
         }
       } catch (e: any) {
-        if (mounted) notify(e?.message || 'Could not load Supabase workspace.');
+        if (mounted) notify(e?.message || 'Could not load cloud workspace.');
       } finally {
         if (mounted) setAuthLoading(false);
       }
@@ -358,7 +380,7 @@ function App() {
       if (!mounted) return;
       if (session) {
         syncFromSupabase(session).catch((e: any) =>
-          notify(e?.message || 'Failed to sync Supabase data.')
+          notify(e?.message || 'Failed to sync workspace data.')
         );
       } else {
         setSessionUser(null);
@@ -402,6 +424,56 @@ function App() {
       return () => clearTimeout(t);
     }
   }, [toast]);
+
+  useEffect(() => {
+    let active = true;
+    const checkForUpdate = async () => {
+      if (!navigator.onLine) return;
+      try {
+        if (import.meta.env.PROD) {
+          const res = await fetch('/version.json?t=' + Date.now(), { cache: 'no-store' });
+          if (res.ok) {
+            const info = await res.json();
+            if (
+              active &&
+              info?.version &&
+              typeof __APP_VERSION__ !== 'undefined' &&
+              info.version !== __APP_VERSION__
+            ) {
+              setUpdateReady(String(info.version));
+            }
+          }
+        }
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          await reg?.update().catch(() => {});
+          if (active && reg?.waiting) {
+            setUpdateReady((prev) => prev || 'sw-' + Date.now());
+          }
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
+    const initialTimer = setTimeout(checkForUpdate, 2500);
+    const interval = setInterval(checkForUpdate, 60000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkForUpdate();
+    };
+    window.addEventListener('focus', checkForUpdate);
+    window.addEventListener('online', checkForUpdate);
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      active = false;
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+      window.removeEventListener('focus', checkForUpdate);
+      window.removeEventListener('online', checkForUpdate);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   const go = (p: string) => {
     location.hash = p;
@@ -850,8 +922,8 @@ function App() {
           commit(
             { ...data, users: [...data.users, user] },
             needsConfirmation
-              ? 'User created in Supabase. Confirmation email sent.'
-              : 'User account created in Supabase.'
+              ? 'User account created. Confirmation email sent.'
+              : 'User account created.'
           );
         } else {
           const localUser = {
@@ -863,7 +935,7 @@ function App() {
           };
           commit(
             { ...data, users: [...data.users, localUser] },
-            'User account saved locally. Connect Supabase in Settings to enable cloud login.'
+            'User account saved locally.'
           );
         }
       }
@@ -934,13 +1006,13 @@ function App() {
     setAuthError('');
     setAuthNotice('');
     if (!sbUrlInput.trim().startsWith('http') || sbKeyInput.trim().length < 15) {
-      setAuthError('Enter a valid Supabase Project URL and Anon Key.');
+      setAuthError('Enter a valid Project URL and Public Key.');
       return;
     }
     saveSupabaseConfig(sbUrlInput, sbKeyInput);
     setSbConfigured(true);
     setAuthTab('signin');
-    setAuthNotice('Supabase connected. Sign in or create your first Owner account.');
+    setAuthNotice('Database connected. Sign in or create your first Owner account.');
   }
 
   function authScreen() {
@@ -972,18 +1044,18 @@ function App() {
         </div>
         <div className="login-form">
           <span className="badge purple">
-            {sbConfigured ? 'SUPABASE AUTH' : 'WORKSPACE SETUP'}
+            {sbConfigured ? 'WORKSPACE ACCESS' : 'WORKSPACE SETUP'}
           </span>
           <h2>
             {authTab === 'setup'
-              ? 'Connect Supabase'
+              ? 'Connect Workspace'
               : authTab === 'signup'
                 ? 'Create account'
                 : 'Sign in to Izzah'}
           </h2>
           <p>
             {authTab === 'setup'
-              ? 'Connect your Supabase project for live database and user accounts.'
+              ? 'Enter your database project details to connect.'
               : 'Access your live business inventory, sales, and accounts.'}
           </p>
 
@@ -1012,35 +1084,37 @@ function App() {
                 </button>
               </>
             )}
-            <button
-              type="button"
-              className={authTab === 'setup' ? 'selected' : ''}
-              onClick={() => {
-                setAuthTab('setup');
-                setAuthError('');
-              }}
-            >
-              Supabase Config
-            </button>
+            {!sbConfigured && (
+              <button
+                type="button"
+                className={authTab === 'setup' ? 'selected' : ''}
+                onClick={() => {
+                  setAuthTab('setup');
+                  setAuthError('');
+                }}
+              >
+                Database Config
+              </button>
+            )}
           </div>
 
           {authTab === 'setup' ? (
             <form onSubmit={handleSaveSupabaseSetup}>
               <label>
-                Supabase Project URL
+                Project URL
                 <input
                   value={sbUrlInput}
                   onChange={(e) => setSbUrlInput(e.target.value)}
-                  placeholder="https://xxxxx.supabase.co"
+                  placeholder="https://your-project-url"
                   required
                 />
               </label>
               <label>
-                Supabase Anon Key
+                Public Key
                 <input
                   value={sbKeyInput}
                   onChange={(e) => setSbKeyInput(e.target.value)}
-                  placeholder="eyJhbGciOi..."
+                  placeholder="Enter public API key"
                   required
                 />
               </label>
@@ -1050,7 +1124,7 @@ function App() {
                 </div>
               )}
               <button className="btn primary full" type="submit">
-                <Database size={17} /> Save & connect Supabase
+                <Database size={17} /> Save & connect database
               </button>
             </form>
           ) : (
@@ -1115,14 +1189,47 @@ function App() {
           <div className="auth-note">
             <Shield size={20} />
             <p>
-              Run <code>supabase/schema.sql</code> in your Supabase SQL Editor to enable tables,
-              user triggers, and product image storage.
+              {sbConfigured
+                ? 'Encrypted cloud authentication and role-based access for your Izzah workspace.'
+                : 'Initialize your database schema to enable cloud tables and storage.'}
             </p>
           </div>
         </div>
       </div>
     );
   }
+
+  const updatePopup =
+    updateReady && updateReady !== dismissedVersion ? (
+      <div className="update-popup" role="dialog" aria-live="polite" aria-label="Application update">
+        <div className="update-popup-icon">
+          <RefreshCw size={20} />
+        </div>
+        <div className="update-popup-body">
+          <b>Latest updates are available</b>
+          <p>A new version is ready. Update now to load the latest features and fixes.</p>
+          <div className="update-popup-actions">
+            <button
+              type="button"
+              className="btn small"
+              disabled={updatingApp}
+              onClick={() => setDismissedVersion(updateReady)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn primary small"
+              disabled={updatingApp}
+              onClick={applyAppUpdate}
+            >
+              <RefreshCw size={14} />
+              {updatingApp ? 'Updating...' : 'Update'}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null;
 
   if (authLoading) {
     return (
@@ -1134,15 +1241,20 @@ function App() {
             className="brand-logo"
             style={{ margin: '0 auto 18px' }}
           />
-          <h2>Connecting to Supabase...</h2>
-          <p>Loading your workspace and real business records.</p>
+          <h2>Loading workspace...</h2>
+          <p>Preparing your inventory, sales, and accounts.</p>
         </div>
       </div>
     );
   }
 
   if (sbConfigured && !sessionUser) {
-    return authScreen();
+    return (
+      <>
+        {authScreen()}
+        {updatePopup}
+      </>
+    );
   }
 
   return (
@@ -1168,7 +1280,7 @@ function App() {
           </span>
           <div>
             <b>{data.settings.name}</b>
-            <small>{sbConfigured ? 'Supabase live' : 'Local workspace'}</small>
+            <small>Main workspace</small>
           </div>
           <ChevronDown size={15} />
         </div>
@@ -1249,14 +1361,6 @@ function App() {
 
           <div className="top-actions">
             <button
-              className={'status-pill ' + (sbConfigured ? 'live' : '')}
-              onClick={() => go('Settings')}
-              title="Database connection settings"
-            >
-              <Database size={13} />
-              {sbConfigured ? 'Supabase Live' : 'Connect Supabase'}
-            </button>
-            <button
               className="icon-btn"
               title="Toggle theme"
               onClick={async () => {
@@ -1308,8 +1412,8 @@ function App() {
                       Suppliers: 'Your supply network, all in one place.',
                       Reports: 'Turn everyday transactions into a clearer picture.',
                       Notifications: 'The things that need your attention, in one place.',
-                      'User Management': 'Manage real user accounts and role permissions.',
-                      Settings: 'Configure your business profile and Supabase database.',
+                      'User Management': 'Manage team user accounts and role permissions.',
+                      Settings: 'Manage your business profile, appearance, and workspace data.',
                     } as Row
                   )[page]
                 }
@@ -1391,11 +1495,11 @@ function App() {
             <div className="info-note">
               <Database size={18} />
               <span>
-                Running on local browser storage. Connect your Supabase project in{' '}
+                Running on local browser storage. Connect your cloud database in{' '}
                 <button className="text-btn" onClick={() => go('Settings')}>
                   Settings
                 </button>{' '}
-                to sync real data and user accounts to the cloud.
+                to sync real data and user accounts.
               </span>
             </div>
           )}
@@ -1709,7 +1813,7 @@ function App() {
                 <span>
                   <CheckCircle2 size={14} />
                   {sbConfigured
-                    ? 'Synced with Supabase live database'
+                    ? 'All figures synced in real time'
                     : 'Stored locally in browser'}
                 </span>
                 <span>Currency: INR · Main location</span>
@@ -2347,8 +2451,8 @@ function App() {
               <div className="info-note">
                 <Shield size={18} />
                 {sbConfigured
-                  ? 'User accounts sync directly with Supabase Auth and the app_users table.'
-                  : 'Connect Supabase in Settings to provision real login credentials for staff accounts.'}
+                  ? 'Team member accounts and role permissions are synced across your workspace.'
+                  : 'Connect database storage in Settings to provision cloud login credentials.'}
               </div>
               <div className="card">
                 <div className="toolbar">
@@ -2468,7 +2572,7 @@ function App() {
                       try {
                         await dbSaveSettings(nextSettings);
                       } catch (err: any) {
-                        return notify(err?.message || 'Could not save settings to Supabase.');
+                        return notify(err?.message || 'Could not save settings.');
                       }
                     }
                     setData({ ...data, settings: nextSettings });
@@ -2504,65 +2608,46 @@ function App() {
               </div>
 
               <div>
-                <div className="card settings-card">
-                  <h2>Supabase database</h2>
-                  <p>
-                    {sbConfigured
-                      ? 'Connected to live Supabase PostgreSQL & Auth.'
-                      : 'Paste your Supabase URL and Anon Key to enable real database & user accounts.'}
-                  </p>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!sbUrlInput.trim().startsWith('http') || sbKeyInput.trim().length < 15) {
-                        return notify('Enter a valid Supabase URL and Anon Key.');
-                      }
-                      saveSupabaseConfig(sbUrlInput, sbKeyInput);
-                      setSbConfigured(true);
-                      notify('Supabase configured. Sign in to sync your database.');
-                    }}
-                  >
-                    <label>
-                      Project URL
-                      <input
-                        value={sbUrlInput}
-                        onChange={(e) => setSbUrlInput(e.target.value)}
-                        placeholder="https://xxxxx.supabase.co"
-                      />
-                    </label>
-                    <label>
-                      Anon key
-                      <input
-                        value={sbKeyInput}
-                        onChange={(e) => setSbKeyInput(e.target.value)}
-                        placeholder="eyJhbGciOi..."
-                      />
-                    </label>
-                    <div className="form-actions" style={{ borderTop: 0, paddingTop: 4 }}>
-                      {sbConfigured && (
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={async () => {
-                            await signOutSupabase();
-                            saveSupabaseConfig('', '');
-                            setSbUrlInput('');
-                            setSbKeyInput('');
-                            setSbConfigured(false);
-                            setSessionUser(null);
-                            notify('Disconnected from Supabase.');
-                          }}
-                        >
-                          Disconnect
+                {!sbConfigured && (
+                  <div className="card settings-card">
+                    <h2>Database connection</h2>
+                    <p>Paste your project URL and public key to enable cloud sync and user accounts.</p>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!sbUrlInput.trim().startsWith('http') || sbKeyInput.trim().length < 15) {
+                          return notify('Enter a valid Project URL and Public Key.');
+                        }
+                        saveSupabaseConfig(sbUrlInput, sbKeyInput);
+                        setSbConfigured(true);
+                        notify('Database configured. Sign in to sync your workspace.');
+                      }}
+                    >
+                      <label>
+                        Project URL
+                        <input
+                          value={sbUrlInput}
+                          onChange={(e) => setSbUrlInput(e.target.value)}
+                          placeholder="https://your-project-url"
+                        />
+                      </label>
+                      <label>
+                        Public key
+                        <input
+                          value={sbKeyInput}
+                          onChange={(e) => setSbKeyInput(e.target.value)}
+                          placeholder="sb_publishable_..."
+                        />
+                      </label>
+                      <div className="form-actions" style={{ borderTop: 0, paddingTop: 4 }}>
+                        <button className="btn primary" type="submit">
+                          <Database size={16} />
+                          Connect database
                         </button>
-                      )}
-                      <button className="btn primary" type="submit">
-                        <Database size={16} />
-                        {sbConfigured ? 'Update connection' : 'Connect Supabase'}
-                      </button>
-                    </div>
-                  </form>
-                </div>
+                      </div>
+                    </form>
+                  </div>
+                )}
 
                 <div className="card settings-card">
                   <h2>Appearance & app</h2>
@@ -2659,6 +2744,8 @@ function App() {
           </button>
         </div>
       )}
+
+      {updatePopup}
 
       {modal && (
         <div
@@ -3190,8 +3277,8 @@ function App() {
                       </label>
                       <p className="form-help">
                         {sbConfigured
-                          ? 'Creates a real Supabase Auth user account and assigns their workspace role.'
-                          : 'Saves locally. Connect Supabase in Settings to enable cloud authentication.'}
+                          ? 'Creates a new team account with their workspace role and sign-in credentials.'
+                          : 'Saves locally until cloud database is configured.'}
                       </p>
                     </>
                   )}
@@ -3478,8 +3565,8 @@ function App() {
                   </div>
                   <p className="form-help">
                     {sbConfigured
-                      ? 'Signed in via Supabase Authentication.'
-                      : 'Working in local workspace mode. Connect Supabase in Settings for multi-user cloud login.'}
+                      ? 'Signed in to your business workspace.'
+                      : 'Working in local workspace mode.'}
                   </p>
                   {sbConfigured ? (
                     <button
@@ -3503,7 +3590,7 @@ function App() {
                       }}
                     >
                       <Database size={17} />
-                      Configure Supabase
+                      Configure Database
                     </button>
                   )}
                 </>
