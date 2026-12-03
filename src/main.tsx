@@ -437,14 +437,7 @@ function App() {
   const [page, setPage] = useState(decodeURIComponent(location.hash.slice(1)) || 'Dashboard');
   const [sbConfigured, setSbConfigured] = useState(isSupabaseConfigured);
   const [sessionUser, setSessionUser] = useState<{ name: string; email: string; role: string } | null>(
-    () => {
-      if (isSupabaseConfigured()) return null;
-      try {
-        return JSON.parse(localStorage.getItem('izzah-local-user') || 'null');
-      } catch {
-        return null;
-      }
-    }
+    null
   );
   const [authLoading, setAuthLoading] = useState(() => isSupabaseConfigured());
   const [authTab, setAuthTab] = useState<'signin' | 'signup' | 'setup'>('signin');
@@ -1594,7 +1587,7 @@ function App() {
     );
   }
 
-  if (sbConfigured && !sessionUser) {
+  if (!sessionUser) {
     return (
       <>
         {authScreen()}
@@ -4018,7 +4011,46 @@ function App() {
   );
 }
 
+const AUTH_MIGRATION_KEY = 'izzah-auth-migration';
+const AUTH_MIGRATION_VER = 'v3';
+
+function clearLegacySessionsAndCaches() {
+  try {
+    if (localStorage.getItem(AUTH_MIGRATION_KEY) !== AUTH_MIGRATION_VER) {
+      const legacyKeys = [
+        'izzah-demo-v1',
+        'izzah-workspace-v1',
+        'izzah-local-user',
+        'izzah-session',
+        'izzah-dismissed-update',
+        'izzah-supabase-config',
+      ];
+      legacyKeys.forEach((k) => localStorage.removeItem(k));
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('sb-'))
+        .forEach((k) => localStorage.removeItem(k));
+      Object.keys(sessionStorage)
+        .filter((k) => k.startsWith('sb-') || k === 'izzah-session')
+        .forEach((k) => sessionStorage.removeItem(k));
+      localStorage.setItem(AUTH_MIGRATION_KEY, AUTH_MIGRATION_VER);
+
+      if ('caches' in window) {
+        caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => {});
+      }
+    }
+  } catch {
+    // ignore storage access issues
+  }
+}
+
+clearLegacySessionsAndCaches();
+
 createRoot(document.getElementById('root')!).render(<App />);
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
+  });
 }

@@ -10,6 +10,9 @@ export interface SupabaseConfig {
   anonKey: string;
 }
 
+const DEFAULT_URL = 'https://xwtaafdckuplvlmrszng.supabase.co';
+const DEFAULT_KEY = 'sb_publishable_O11R_c8qcvFR0B156EhIGw_1aAVxvRW';
+
 export function getSupabaseConfig(): SupabaseConfig {
   const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
   const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
@@ -24,7 +27,7 @@ export function getSupabaseConfig(): SupabaseConfig {
   } catch {
     // ignore malformed local config
   }
-  return { url: '', anonKey: '' };
+  return { url: DEFAULT_URL, anonKey: DEFAULT_KEY };
 }
 
 export function isSupabaseConfigured(): boolean {
@@ -40,7 +43,13 @@ export function getSupabase(): SupabaseClient | null {
   if (!url.startsWith('http') || !anonKey) return null;
   const sig = `${url}::${anonKey}`;
   if (!cachedClient || cachedSig !== sig) {
-    cachedClient = createClient(url, anonKey);
+    cachedClient = createClient(url, anonKey, {
+      auth: {
+        storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    });
     cachedSig = sig;
   }
   return cachedClient;
