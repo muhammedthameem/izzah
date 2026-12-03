@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
   LayoutDashboard,
@@ -105,8 +106,7 @@ const nav = [
   ['Reports', BarChart3],
 ] as const;
 
-const categories = [
-  'All products',
+const defaultCategories = [
   'Kitchenware',
   'Plasticware',
   'Hardware',
@@ -114,6 +114,8 @@ const categories = [
   'Storage',
   'Household',
 ];
+
+const defaultUnits = ['pcs', 'kg', 'g', 'box', 'pack', 'ltr', 'ml', 'set', 'dozen', 'mtr'];
 
 const rolesList = [
   'Owner',
@@ -239,6 +241,190 @@ function ProductArt({
   );
 }
 
+function SearchAddSelect({
+  name,
+  options,
+  value,
+  onChange,
+  onAddOption,
+  placeholder,
+}: {
+  name: string;
+  options: string[];
+  value: string;
+  onChange: (val: string) => void;
+  onAddOption?: (val: string) => void;
+  placeholder?: string;
+}) {
+  const [openMenu, setOpenMenu] = useState(false);
+  const [search, setSearch] = useState(value);
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setSearch(value);
+  }, [value]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const updatePosition = () => {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUpward = spaceBelow < 220 && rect.top > spaceBelow;
+      setMenuStyle(
+        openUpward
+          ? {
+              position: 'fixed',
+              left: rect.left,
+              width: rect.width,
+              bottom: window.innerHeight - rect.top + 6,
+              top: 'auto',
+              zIndex: 300,
+            }
+          : {
+              position: 'fixed',
+              left: rect.left,
+              width: rect.width,
+              top: rect.bottom + 6,
+              bottom: 'auto',
+              zIndex: 300,
+            }
+      );
+    };
+    updatePosition();
+    const onDocMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        !rootRef.current?.contains(target) &&
+        !menuRef.current?.contains(target)
+      ) {
+        setOpenMenu(false);
+        setSearch(value);
+      }
+    };
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      document.removeEventListener('mousedown', onDocMouseDown);
+    };
+  }, [openMenu, value]);
+
+  const trimmed = search.trim();
+  const filtered = options.filter((opt) => opt.toLowerCase().includes(trimmed.toLowerCase()));
+  const exactExists = options.some((opt) => opt.toLowerCase() === trimmed.toLowerCase());
+
+  const commitValue = (nextVal: string, isNew = false) => {
+    const clean = nextVal.trim();
+    if (!clean) return;
+    if (isNew && onAddOption) onAddOption(clean);
+    onChange(clean);
+    setSearch(clean);
+    setOpenMenu(false);
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      className="combo"
+      onBlur={(e) => {
+        const next = e.relatedTarget as Node | null;
+        if (!e.currentTarget.contains(next) && !menuRef.current?.contains(next)) {
+          setOpenMenu(false);
+          setSearch(value);
+        }
+      }}
+    >
+      <input type="hidden" name={name} value={value} />
+      <div className="combo-control">
+        <input
+          type="text"
+          value={openMenu ? search : value}
+          placeholder={placeholder || 'Search or add new...'}
+          aria-label={name}
+          onFocus={() => {
+            setSearch('');
+            setOpenMenu(true);
+          }}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setOpenMenu(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && openMenu) {
+              e.preventDefault();
+              if (trimmed && !exactExists) commitValue(trimmed, true);
+              else if (filtered.length) commitValue(filtered[0]);
+            } else if (e.key === 'Escape') {
+              setOpenMenu(false);
+              setSearch(value);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="combo-chevron"
+          tabIndex={-1}
+          aria-label={'Toggle ' + name + ' options'}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            if (openMenu) {
+              setOpenMenu(false);
+              setSearch(value);
+            } else {
+              setSearch('');
+              setOpenMenu(true);
+            }
+          }}
+        >
+          <ChevronDown size={15} />
+        </button>
+      </div>
+      {openMenu &&
+        createPortal(
+          <div ref={menuRef} className="combo-menu" role="listbox" style={menuStyle}>
+            {filtered.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                className={'combo-option ' + (opt === value ? 'active' : '')}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  commitValue(opt);
+                }}
+              >
+                <span>{opt}</span>
+                {opt === value && <Check size={14} />}
+              </button>
+            ))}
+            {trimmed && !exactExists && (
+              <button
+                type="button"
+                className="combo-add"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  commitValue(trimmed, true);
+                }}
+              >
+                <Plus size={14} /> Add “{trimmed}”
+              </button>
+            )}
+            {!filtered.length && !trimmed && (
+              <div className="muted" style={{ padding: '8px 10px', fontSize: 12 }}>
+                Type to search or add new...
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}
+
 function App() {
   const [data, setData] = useState<Row>(() => {
     if (isSupabaseConfigured()) return emptyWorkspace();
@@ -292,6 +478,10 @@ function App() {
   const [imageDraft, setImageDraft] = useState('');
   const [imageUploading, setImageUploading] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [customUnits, setCustomUnits] = useState<string[]>([]);
+  const [productCategoryDraft, setProductCategoryDraft] = useState(defaultCategories[0]);
+  const [productUnitDraft, setProductUnitDraft] = useState(defaultUnits[0]);
 
   const [install, setInstall] = useState<any>(null);
   const [online, setOnline] = useState(navigator.onLine);
@@ -304,6 +494,10 @@ function App() {
   async function applyAppUpdate() {
     setUpdatingApp(true);
     try {
+      if (import.meta.env.DEV && updateReady) {
+        sessionStorage.setItem('izzah-dev-commit', updateReady);
+        await fetch('/__git-pull', { method: 'POST' }).catch(() => {});
+      }
       if ('caches' in window) {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));
@@ -427,23 +621,96 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    const checkForUpdate = async () => {
+    let lastGhCheck = 0;
+    let lastBroadcastSha = '';
+
+    const sb = getSupabase();
+    const updateChannel = sb ? sb.channel('izzah-app-updates') : null;
+
+    const getDevCommitBaseline = () =>
+      (import.meta.env.DEV ? sessionStorage.getItem('izzah-dev-commit') : '') || __APP_COMMIT__;
+
+    if (updateChannel) {
+      updateChannel
+        .on('broadcast', { event: 'deploy' }, ({ payload }: any) => {
+          const incomingCommit = String(payload?.commit || '');
+          const incomingVersion = String(payload?.version || incomingCommit || '');
+          const baselineCommit = getDevCommitBaseline();
+          if (
+            active &&
+            incomingVersion &&
+            incomingVersion !== __APP_VERSION__ &&
+            incomingCommit !== baselineCommit
+          ) {
+            setUpdateReady(incomingCommit || incomingVersion);
+          }
+        })
+        .subscribe();
+    }
+
+    const checkForUpdate = async (allowGithubApi = false) => {
       if (!navigator.onLine) return;
       try {
+        if (import.meta.env.DEV) {
+          const res = await fetch('/__git-main-status?t=' + Date.now(), { cache: 'no-store' });
+          if (res.ok) {
+            const { head, remote } = await res.json();
+            const latestSha = remote || head || '';
+            const baselineCommit = getDevCommitBaseline();
+            if (active && latestSha && baselineCommit && latestSha !== baselineCommit) {
+              setUpdateReady(latestSha);
+              if (updateChannel && lastBroadcastSha !== latestSha) {
+                lastBroadcastSha = latestSha;
+                updateChannel
+                  .send({
+                    type: 'broadcast',
+                    event: 'deploy',
+                    payload: { commit: latestSha, version: latestSha },
+                  })
+                  .catch(() => {});
+              }
+            }
+          }
+        }
+
         if (import.meta.env.PROD) {
           const res = await fetch('/version.json?t=' + Date.now(), { cache: 'no-store' });
           if (res.ok) {
             const info = await res.json();
-            if (
-              active &&
+            const changedVersion =
               info?.version &&
               typeof __APP_VERSION__ !== 'undefined' &&
-              info.version !== __APP_VERSION__
-            ) {
-              setUpdateReady(String(info.version));
+              info.version !== __APP_VERSION__;
+            const changedCommit =
+              info?.commit &&
+              typeof __APP_COMMIT__ !== 'undefined' &&
+              info.commit !== __APP_COMMIT__;
+            if (active && (changedVersion || changedCommit)) {
+              setUpdateReady(String(info.commit || info.version));
+            }
+          }
+
+          const now = Date.now();
+          if (allowGithubApi || now - lastGhCheck > 90000) {
+            lastGhCheck = now;
+            const ghRes = await fetch(
+              'https://api.github.com/repos/muhammedthameem/izzah/commits/main',
+              { headers: { Accept: 'application/vnd.github.sha' }, cache: 'no-store' }
+            );
+            if (ghRes.ok) {
+              const remoteSha = (await ghRes.text()).trim();
+              if (
+                active &&
+                remoteSha &&
+                typeof __APP_COMMIT__ !== 'undefined' &&
+                remoteSha !== __APP_COMMIT__
+              ) {
+                setUpdateReady(remoteSha);
+              }
             }
           }
         }
+
         if ('serviceWorker' in navigator) {
           const reg = await navigator.serviceWorker.getRegistration();
           await reg?.update().catch(() => {});
@@ -456,24 +723,26 @@ function App() {
       }
     };
 
-    const initialTimer = setTimeout(checkForUpdate, 2500);
-    const interval = setInterval(checkForUpdate, 60000);
+    const initialTimer = setTimeout(() => checkForUpdate(true), 2000);
+    const interval = setInterval(() => checkForUpdate(false), import.meta.env.DEV ? 12000 : 30000);
+    const onFocusOrOnline = () => checkForUpdate(true);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') checkForUpdate();
+      if (document.visibilityState === 'visible') checkForUpdate(true);
     };
-    window.addEventListener('focus', checkForUpdate);
-    window.addEventListener('online', checkForUpdate);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
       active = false;
       clearTimeout(initialTimer);
       clearInterval(interval);
-      window.removeEventListener('focus', checkForUpdate);
-      window.removeEventListener('online', checkForUpdate);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
       document.removeEventListener('visibilitychange', onVisible);
+      if (updateChannel && sb) sb.removeChannel(updateChannel);
     };
-  }, []);
+  }, [sbConfigured]);
 
   const go = (p: string) => {
     location.hash = p;
@@ -483,8 +752,15 @@ function App() {
     setError('');
     setConfirmDeleteId(null);
     setShowUserPass(false);
-    if (type === 'product') setImageDraft('');
-    else if (type === 'editProduct') setImageDraft(extra.product?.image || '');
+    if (type === 'product') {
+      setImageDraft('');
+      setProductCategoryDraft(categoryOptions[0] || defaultCategories[0]);
+      setProductUnitDraft(unitOptions[0] || defaultUnits[0]);
+    } else if (type === 'editProduct') {
+      setImageDraft(extra.product?.image || '');
+      setProductCategoryDraft(extra.product?.category || categoryOptions[0] || defaultCategories[0]);
+      setProductUnitDraft(extra.product?.unit || unitOptions[0] || defaultUnits[0]);
+    }
     setModal({ type, ...extra });
   };
 
@@ -535,6 +811,22 @@ function App() {
   const allSales = data.sales as Row[];
   const products = data.products as Row[];
   const clients = data.clients as Row[];
+
+  const categoryOptions = Array.from(
+    new Set([
+      ...defaultCategories,
+      ...products.map((p) => String(p.category || '').trim()).filter(Boolean),
+      ...customCategories,
+    ])
+  );
+  const categories = ['All products', ...categoryOptions];
+  const unitOptions = Array.from(
+    new Set([
+      ...defaultUnits,
+      ...products.map((p) => String(p.unit || '').trim()).filter(Boolean),
+      ...customUnits,
+    ])
+  );
 
   const threshold = new Date();
   if (range === 'Today') threshold.setHours(0, 0, 0, 0);
@@ -2974,7 +3266,7 @@ function App() {
                             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                               <label className="btn small upload-btn" style={{ margin: 0 }}>
                                 <Upload size={14} />
-                                {imageUploading ? 'Uploading...' : 'Upload image'}
+                                {imageUploading ? 'Compressing & uploading...' : 'Upload image'}
                                 <input
                                   type="file"
                                   accept="image/*"
@@ -3024,14 +3316,20 @@ function App() {
                         </label>
                         <label>
                           Category
-                          <select
+                          <SearchAddSelect
                             name="category"
-                            defaultValue={modal.product?.category || categories[1]}
-                          >
-                            {categories.slice(1).map((c) => (
-                              <option key={c}>{c}</option>
-                            ))}
-                          </select>
+                            options={categoryOptions}
+                            value={productCategoryDraft}
+                            onChange={setProductCategoryDraft}
+                            onAddOption={(val) =>
+                              setCustomCategories((old) =>
+                                old.some((x) => x.toLowerCase() === val.toLowerCase())
+                                  ? old
+                                  : [...old, val]
+                              )
+                            }
+                            placeholder="Search or add category..."
+                          />
                         </label>
                       </div>
                       <div className="form-row">
@@ -3084,11 +3382,20 @@ function App() {
                         ) : (
                           <label>
                             Unit
-                            <select name="unit" defaultValue={modal.product?.unit || 'pcs'}>
-                              {['pcs', 'kg', 'box', 'pack', 'ltr', 'set'].map((u) => (
-                                <option key={u}>{u}</option>
-                              ))}
-                            </select>
+                            <SearchAddSelect
+                              name="unit"
+                              options={unitOptions}
+                              value={productUnitDraft}
+                              onChange={setProductUnitDraft}
+                              onAddOption={(val) =>
+                                setCustomUnits((old) =>
+                                  old.some((x) => x.toLowerCase() === val.toLowerCase())
+                                    ? old
+                                    : [...old, val]
+                                )
+                              }
+                              placeholder="Search or add unit..."
+                            />
                           </label>
                         )}
                       </div>
@@ -3106,11 +3413,20 @@ function App() {
                         {modal.type === 'product' && (
                           <label>
                             Unit
-                            <select name="unit" defaultValue="pcs">
-                              {['pcs', 'kg', 'box', 'pack', 'ltr', 'set'].map((u) => (
-                                <option key={u}>{u}</option>
-                              ))}
-                            </select>
+                            <SearchAddSelect
+                              name="unit"
+                              options={unitOptions}
+                              value={productUnitDraft}
+                              onChange={setProductUnitDraft}
+                              onAddOption={(val) =>
+                                setCustomUnits((old) =>
+                                  old.some((x) => x.toLowerCase() === val.toLowerCase())
+                                    ? old
+                                    : [...old, val]
+                                )
+                              }
+                              placeholder="Search or add unit..."
+                            />
                           </label>
                         )}
                       </div>

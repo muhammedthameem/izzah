@@ -1,0 +1,21 @@
+name: Broadcast Main Push Update
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  notify-clients:
+    runs-on: ubuntu-latest
+    env:
+      SB_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
+      SB_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+    steps:
+      - name: Broadcast update to connected web & local clients
+        if: env.SB_URL != '' && env.SB_KEY != ''
+        run: |
+          curl -fsS -X POST "${SB_URL%/}/realtime/v1/api/broadcast" \
+            -H "Content-Type: application/json" \
+            -H "apikey: ${SB_KEY}" \
+            -d "{\"messages\":[{\"topic\":\"realtime:izzah-app-updates\",\"event\":\"deploy\",\"payload\":{\"commit\":\"${GITHUB_SHA}\",\"version\":\"${GITHUB_SHA}\"}}]}"

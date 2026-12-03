@@ -138,8 +138,15 @@ export async function getCurrentSession(): Promise<Session | null> {
   return data.session;
 }
 
-/** Resize and compress a local image file to a lightweight data URL fallback. */
-export function compressImageToDataUrl(file: File, maxDim = 720, quality = 0.82): Promise<string> {
+interface CompressedImage {
+  blob: Blob;
+  dataUrl: string;
+  ext: string;
+  mime: string;
+}
+
+/** Resize and compress any uploaded image before storage upload for minimal footprint and fast loading. */
+export function compressImage(file: File, maxDim = 640, quality = 0.74): Promise<CompressedImage> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read the selected image file.'));
@@ -156,7 +163,21 @@ export function compressImageToDataUrl(file: File, maxDim = 720, quality = 0.82)
         const ctx = canvas.getContext('2d');
         if (!ctx) return reject(new Error('Canvas unavailable.'));
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/webp', quality));
+
+        const webpDataUrl = canvas.toDataURL('image/webp', quality);
+        const supportsWebp = webpDataUrl.startsWith('data:image/webp');
+        const mime = supportsWebp ? 'image/webp' : 'image/jpeg';
+        const ext = supportsWebp ? 'webp' : 'jpg';
+        const dataUrl = supportsWebp ? webpDataUrl : canvas.toDataURL('image/jpeg', quality);
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) return reject(new Error('Image compression failed.'));
+            resolve({ blob, dataUrl, ext, mime });
+          },
+          mime,
+          quality
+        );
       };
       img.src = String(reader.result);
     };
@@ -164,15 +185,16 @@ export function compressImageToDataUrl(file: File, maxDim = 720, quality = 0.82)
   });
 }
 
-/** Upload product image to Supabase Storage (`product-images` bucket), falling back to compressed data URL. */
+/** Compress image first, then upload to cloud storage (`product-images` bucket) with compressed data URL fallback. */
 export async function processProductImage(file: File, productId: string): Promise<string> {
+  const compressed = await compressImage(file, 640, 0.74);
   const sb = getSupabase();
   if (sb) {
     try {
-      const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
-      const path = `${productId}-${Date.now()}.${ext}`;
-      const { error } = await sb.storage.from('product-images').upload(path, file, {
-        cacheControl: '3600',
+      const path = `${productId}-${Date.now()}.${compressed.ext}`;
+      const { error } = await sb.storage.from('product-images').upload(path, compressed.blob, {
+        contentType: compressed.mime,
+        cacheControl: '31536000',
         upsert: true,
       });
       if (!error) {
@@ -183,7 +205,7 @@ export async function processProductImage(file: File, productId: string): Promis
       // fallback to compressed data URL below
     }
   }
-  return compressImageToDataUrl(file);
+  return compressed.dataUrl;
 }
 
 const num = (v: any) => Number(v ?? 0);
