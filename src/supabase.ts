@@ -12,6 +12,49 @@ export interface SupabaseConfig {
 
 const DEFAULT_URL = 'https://xwtaafdckuplvlmrszng.supabase.co';
 const DEFAULT_KEY = 'sb_publishable_O11R_c8qcvFR0B156EhIGw_1aAVxvRW';
+const REMEMBER_KEY = 'izzah-remember-me';
+
+export function getRememberMe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(REMEMBER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setRememberMe(remember: boolean) {
+  try {
+    if (typeof window === 'undefined') return;
+    if (remember) window.localStorage.setItem(REMEMBER_KEY, '1');
+    else window.localStorage.removeItem(REMEMBER_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const dynamicAuthStorage = {
+  getItem(key: string) {
+    if (typeof window === 'undefined') return null;
+    return getRememberMe()
+      ? window.localStorage.getItem(key)
+      : window.sessionStorage.getItem(key);
+  },
+  setItem(key: string, value: string) {
+    if (typeof window === 'undefined') return;
+    if (getRememberMe()) {
+      window.localStorage.setItem(key, value);
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, value);
+      window.localStorage.removeItem(key);
+    }
+  },
+  removeItem(key: string) {
+    if (typeof window === 'undefined') return;
+    window.localStorage.removeItem(key);
+    window.sessionStorage.removeItem(key);
+  },
+};
 
 export function getSupabaseConfig(): SupabaseConfig {
   const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
@@ -45,7 +88,7 @@ export function getSupabase(): SupabaseClient | null {
   if (!cachedClient || cachedSig !== sig) {
     cachedClient = createClient(url, anonKey, {
       auth: {
-        storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
+        storage: typeof window !== 'undefined' ? dynamicAuthStorage : undefined,
         persistSession: true,
         autoRefreshToken: true,
       },
@@ -138,6 +181,7 @@ export async function createSupabaseUserAccount(payload: {
 export async function signOutSupabase() {
   const sb = getSupabase();
   if (sb) await sb.auth.signOut();
+  setRememberMe(false);
 }
 
 export async function getCurrentSession(): Promise<Session | null> {

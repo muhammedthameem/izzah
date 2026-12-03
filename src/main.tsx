@@ -75,6 +75,8 @@ import {
   signUpWithSupabase,
   createSupabaseUserAccount,
   signOutSupabase,
+  getRememberMe,
+  setRememberMe,
   getCurrentSession,
   processProductImage,
   loadWorkspaceFromSupabase,
@@ -276,21 +278,21 @@ function SearchAddSelect({
       setMenuStyle(
         openUpward
           ? {
-              position: 'fixed',
-              left: rect.left,
-              width: rect.width,
-              bottom: window.innerHeight - rect.top + 6,
-              top: 'auto',
-              zIndex: 300,
-            }
+            position: 'fixed',
+            left: rect.left,
+            width: rect.width,
+            bottom: window.innerHeight - rect.top + 6,
+            top: 'auto',
+            zIndex: 300,
+          }
           : {
-              position: 'fixed',
-              left: rect.left,
-              width: rect.width,
-              top: rect.bottom + 6,
-              bottom: 'auto',
-              zIndex: 300,
-            }
+            position: 'fixed',
+            left: rect.left,
+            width: rect.width,
+            top: rect.bottom + 6,
+            bottom: 'auto',
+            zIndex: 300,
+          }
       );
     };
     updatePosition();
@@ -445,6 +447,7 @@ function App() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authShowPass, setAuthShowPass] = useState(false);
+  const [rememberMe, setRememberMeState] = useState(() => getRememberMe());
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
@@ -509,7 +512,7 @@ function App() {
       localStorage.removeItem(DISMISSED_UPDATE_KEY);
       if (import.meta.env.DEV && updateReady) {
         sessionStorage.setItem('izzah-dev-commit', updateReady);
-        await fetch('/__git-pull', { method: 'POST' }).catch(() => {});
+        await fetch('/__git-pull', { method: 'POST' }).catch(() => { });
       }
       if ('caches' in window) {
         const keys = await caches.keys();
@@ -617,11 +620,32 @@ function App() {
       setInstall(e);
     };
     window.addEventListener('beforeinstallprompt', ip);
+
+    const preventPinch = (e: TouchEvent) => {
+      if (e.touches.length > 1) e.preventDefault();
+    };
+    const preventGesture = (e: Event) => e.preventDefault();
+    const preventWheelZoom = (e: WheelEvent) => {
+      if (e.ctrlKey) e.preventDefault();
+    };
+    document.addEventListener('touchstart', preventPinch, { passive: false });
+    document.addEventListener('touchmove', preventPinch, { passive: false });
+    document.addEventListener('gesturestart', preventGesture);
+    document.addEventListener('gesturechange', preventGesture);
+    document.addEventListener('gestureend', preventGesture);
+    window.addEventListener('wheel', preventWheelZoom, { passive: false });
+
     return () => {
       window.removeEventListener('hashchange', fn);
       window.removeEventListener('online', connection);
       window.removeEventListener('offline', connection);
       window.removeEventListener('beforeinstallprompt', ip);
+      document.removeEventListener('touchstart', preventPinch);
+      document.removeEventListener('touchmove', preventPinch);
+      document.removeEventListener('gesturestart', preventGesture);
+      document.removeEventListener('gesturechange', preventGesture);
+      document.removeEventListener('gestureend', preventGesture);
+      window.removeEventListener('wheel', preventWheelZoom);
     };
   }, []);
 
@@ -689,7 +713,7 @@ function App() {
                     event: 'deploy',
                     payload: { commit: latestSha, version: latestSha },
                   })
-                  .catch(() => {});
+                  .catch(() => { });
               }
             }
           }
@@ -734,7 +758,7 @@ function App() {
 
         if ('serviceWorker' in navigator) {
           const reg = await navigator.serviceWorker.getRegistration();
-          await reg?.update().catch(() => {});
+          await reg?.update().catch(() => { });
           if (reg?.waiting) {
             triggerUpdateOnce('sw-waiting-' + __APP_VERSION__);
           }
@@ -1292,10 +1316,12 @@ function App() {
     try {
       setAuthBusy(true);
       if (authTab === 'signin') {
+        setRememberMe(rememberMe);
         const session = await signInWithSupabase(authEmail, authPassword);
         await syncFromSupabase(session);
         go('Dashboard');
       } else if (authTab === 'signup') {
+        setRememberMe(false);
         if (!authName.trim()) throw Error('Enter your full name.');
         if (authPassword.length < 6) throw Error('Password must be at least 6 characters.');
         const res = await signUpWithSupabase(authName, authEmail, authPassword, 'Owner');
@@ -1483,6 +1509,16 @@ function App() {
                   </button>
                 </div>
               </label>
+              {authTab === 'signin' && (
+                <label className="remember-row">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMeState(e.target.checked)}
+                  />
+                  <span>Remember me</span>
+                </label>
+              )}
               {authError && (
                 <div className="form-error" role="alert">
                   {authError}
@@ -1493,20 +1529,12 @@ function App() {
                 {authBusy
                   ? 'Please wait...'
                   : authTab === 'signup'
-                    ? 'Create account & enter'
+                    ? 'Create account'
                     : 'Sign in to workspace'}
               </button>
             </form>
           )}
 
-          <div className="auth-note">
-            <Shield size={20} />
-            <p>
-              {sbConfigured
-                ? 'Encrypted cloud authentication and role-based access for your Izzah workspace.'
-                : 'Initialize your database schema to enable cloud tables and storage.'}
-            </p>
-          </div>
         </div>
       </div>
     );
@@ -1705,7 +1733,7 @@ function App() {
               onClick={async () => {
                 const nextSettings = { ...data.settings, dark: !data.settings.dark };
                 setData({ ...data, settings: nextSettings });
-                if (sbConfigured) dbSaveSettings(nextSettings).catch(() => {});
+                if (sbConfigured) dbSaveSettings(nextSettings).catch(() => { });
               }}
             >
               {data.settings.dark ? <Sun size={20} /> : <Moon size={19} />}
@@ -2744,7 +2772,7 @@ function App() {
                   className="btn"
                   onClick={async () => {
                     const ids = alerts.map((a) => a.id);
-                    if (sbConfigured) await dbMarkAlertsRead(ids).catch(() => {});
+                    if (sbConfigured) await dbMarkAlertsRead(ids).catch(() => { });
                     setData({ ...data, readAlerts: ids });
                     notify('All alerts marked as read.');
                   }}
@@ -2758,7 +2786,7 @@ function App() {
                   className={'notification ' + (data.readAlerts.includes(a.id) ? 'read' : '')}
                   key={a.id}
                   onClick={async () => {
-                    if (sbConfigured) await dbMarkAlertsRead([a.id]).catch(() => {});
+                    if (sbConfigured) await dbMarkAlertsRead([a.id]).catch(() => { });
                     setData({ ...data, readAlerts: [...data.readAlerts, a.id] });
                     go(a.target);
                   }}
@@ -2998,7 +3026,7 @@ function App() {
                       onClick={async () => {
                         const nextSettings = { ...data.settings, dark: !data.settings.dark };
                         setData({ ...data, settings: nextSettings });
-                        if (sbConfigured) dbSaveSettings(nextSettings).catch(() => {});
+                        if (sbConfigured) dbSaveSettings(nextSettings).catch(() => { });
                       }}
                     >
                       <i />
@@ -3296,405 +3324,405 @@ function App() {
                 'user',
                 'adjust',
               ].includes(modal.type) && (
-                <form onSubmit={saveForm}>
-                  {(modal.type === 'product' || modal.type === 'editProduct') && (
-                    <>
-                      <div className="image-upload-field">
-                        <div className="image-preview-box">
-                          {imageDraft ? (
-                            <img src={imageDraft} alt="Preview" />
-                          ) : (
-                            <Package size={28} />
-                          )}
-                        </div>
-                        <div style={{ flex: 1 }}>
-                          <label style={{ margin: 0 }}>
-                            Product image
-                            <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                              <label className="btn small upload-btn" style={{ margin: 0 }}>
-                                <Upload size={14} />
-                                {imageUploading ? 'Compressing & uploading...' : 'Upload image'}
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  hidden
-                                  onChange={handleImagePick}
-                                />
-                              </label>
-                              {imageDraft && (
-                                <button
-                                  type="button"
-                                  className="btn small"
-                                  onClick={() => setImageDraft('')}
-                                >
-                                  Remove
-                                </button>
-                              )}
-                            </div>
-                          </label>
-                          <input
-                            name="image"
-                            placeholder="Or paste image URL (https://...)"
-                            value={imageDraft.startsWith('data:') ? '' : imageDraft}
-                            onChange={(e) => setImageDraft(e.target.value)}
-                            style={{ marginTop: 8, width: '100%' }}
-                          />
-                        </div>
-                      </div>
-
-                      <label>
-                        Product name
-                        <input
-                          name="name"
-                          required
-                          defaultValue={modal.product?.name || ''}
-                          placeholder="e.g. Airtight Container · 1L"
-                        />
-                      </label>
-                      <div className="form-row">
-                        <label>
-                          SKU
-                          <input
-                            name="sku"
-                            required
-                            defaultValue={modal.product?.sku || ''}
-                            placeholder="IZZ-0001"
-                          />
-                        </label>
-                        <label>
-                          Category
-                          <SearchAddSelect
-                            name="category"
-                            options={categoryOptions}
-                            value={productCategoryDraft}
-                            onChange={setProductCategoryDraft}
-                            onAddOption={(val) =>
-                              setCustomCategories((old) =>
-                                old.some((x) => x.toLowerCase() === val.toLowerCase())
-                                  ? old
-                                  : [...old, val]
-                              )
-                            }
-                            placeholder="Search or add category..."
-                          />
-                        </label>
-                      </div>
-                      <div className="form-row">
-                        <label>
-                          Purchase cost (₹)
-                          <input
-                            name="cost"
-                            type="number"
-                            min="0"
-                            step=".01"
-                            defaultValue={modal.product?.cost ?? ''}
-                            required
-                          />
-                        </label>
-                        <label>
-                          Retail price (₹)
-                          <input
-                            name="price"
-                            type="number"
-                            min="0"
-                            step=".01"
-                            defaultValue={modal.product?.price ?? ''}
-                            required
-                          />
-                        </label>
-                      </div>
-                      <div className="form-row">
-                        <label>
-                          Wholesale price (₹)
-                          <input
-                            name="wholesale"
-                            type="number"
-                            min="0"
-                            step=".01"
-                            defaultValue={modal.product?.wholesale ?? ''}
-                            required
-                          />
-                        </label>
-                        {modal.type === 'product' ? (
-                          <label>
-                            Opening stock
+                  <form onSubmit={saveForm}>
+                    {(modal.type === 'product' || modal.type === 'editProduct') && (
+                      <>
+                        <div className="image-upload-field">
+                          <div className="image-preview-box">
+                            {imageDraft ? (
+                              <img src={imageDraft} alt="Preview" />
+                            ) : (
+                              <Package size={28} />
+                            )}
+                          </div>
+                          <div style={{ flex: 1 }}>
+                            <label style={{ margin: 0 }}>
+                              Product image
+                              <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                                <label className="btn small upload-btn" style={{ margin: 0 }}>
+                                  <Upload size={14} />
+                                  {imageUploading ? 'Compressing & uploading...' : 'Upload image'}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    hidden
+                                    onChange={handleImagePick}
+                                  />
+                                </label>
+                                {imageDraft && (
+                                  <button
+                                    type="button"
+                                    className="btn small"
+                                    onClick={() => setImageDraft('')}
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            </label>
                             <input
-                              name="stock"
+                              name="image"
+                              placeholder="Or paste image URL (https://...)"
+                              value={imageDraft.startsWith('data:') ? '' : imageDraft}
+                              onChange={(e) => setImageDraft(e.target.value)}
+                              style={{ marginTop: 8, width: '100%' }}
+                            />
+                          </div>
+                        </div>
+
+                        <label>
+                          Product name
+                          <input
+                            name="name"
+                            required
+                            defaultValue={modal.product?.name || ''}
+                            placeholder="e.g. Airtight Container · 1L"
+                          />
+                        </label>
+                        <div className="form-row">
+                          <label>
+                            SKU
+                            <input
+                              name="sku"
+                              required
+                              defaultValue={modal.product?.sku || ''}
+                              placeholder="IZZ-0001"
+                            />
+                          </label>
+                          <label>
+                            Category
+                            <SearchAddSelect
+                              name="category"
+                              options={categoryOptions}
+                              value={productCategoryDraft}
+                              onChange={setProductCategoryDraft}
+                              onAddOption={(val) =>
+                                setCustomCategories((old) =>
+                                  old.some((x) => x.toLowerCase() === val.toLowerCase())
+                                    ? old
+                                    : [...old, val]
+                                )
+                              }
+                              placeholder="Search or add category..."
+                            />
+                          </label>
+                        </div>
+                        <div className="form-row">
+                          <label>
+                            Purchase cost (₹)
+                            <input
+                              name="cost"
                               type="number"
                               min="0"
-                              defaultValue="0"
+                              step=".01"
+                              defaultValue={modal.product?.cost ?? ''}
                               required
                             />
                           </label>
-                        ) : (
                           <label>
-                            Unit
-                            <SearchAddSelect
-                              name="unit"
-                              options={unitOptions}
-                              value={productUnitDraft}
-                              onChange={setProductUnitDraft}
-                              onAddOption={(val) =>
-                                setCustomUnits((old) =>
-                                  old.some((x) => x.toLowerCase() === val.toLowerCase())
-                                    ? old
-                                    : [...old, val]
-                                )
-                              }
-                              placeholder="Search or add unit..."
+                            Retail price (₹)
+                            <input
+                              name="price"
+                              type="number"
+                              min="0"
+                              step=".01"
+                              defaultValue={modal.product?.price ?? ''}
+                              required
                             />
                           </label>
-                        )}
-                      </div>
-                      <div className="form-row">
-                        <label>
-                          Reorder level
-                          <input
-                            name="reorder"
-                            type="number"
-                            min="0"
-                            defaultValue={modal.product?.reorder ?? 10}
-                            required
-                          />
-                        </label>
-                        {modal.type === 'product' && (
-                          <label>
-                            Unit
-                            <SearchAddSelect
-                              name="unit"
-                              options={unitOptions}
-                              value={productUnitDraft}
-                              onChange={setProductUnitDraft}
-                              onAddOption={(val) =>
-                                setCustomUnits((old) =>
-                                  old.some((x) => x.toLowerCase() === val.toLowerCase())
-                                    ? old
-                                    : [...old, val]
-                                )
-                              }
-                              placeholder="Search or add unit..."
-                            />
-                          </label>
-                        )}
-                      </div>
-                    </>
-                  )}
-
-                  {(modal.type === 'client' || modal.type === 'supplier') && (
-                    <>
-                      <label>
-                        {modal.type === 'client' ? 'Client / business name' : 'Supplier name'}
-                        <input name="name" required />
-                      </label>
-                      <div className="form-row">
-                        <label>
-                          Contact person
-                          <input name="contact" />
-                        </label>
-                        <label>
-                          Mobile
-                          <input name="phone" type="tel" pattern="[+0-9 ()-]{7,20}" required />
-                        </label>
-                      </div>
-                      <label>
-                        Email
-                        <input name="email" type="email" />
-                      </label>
-                      <div className="form-row">
-                        <label>
-                          City
-                          <input name="city" required />
-                        </label>
-                        <label>
-                          GSTIN (optional)
-                          <input
-                            name="gstin"
-                            pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
-                          />
-                        </label>
-                      </div>
-                      <label>
-                        Address
-                        <textarea name="address" />
-                      </label>
-                      {modal.type === 'client' && (
+                        </div>
                         <div className="form-row">
                           <label>
-                            Client type
-                            <select name="type">
-                              <option>Wholesale</option>
-                              <option>Retail</option>
-                              <option>Both</option>
-                            </select>
+                            Wholesale price (₹)
+                            <input
+                              name="wholesale"
+                              type="number"
+                              min="0"
+                              step=".01"
+                              defaultValue={modal.product?.wholesale ?? ''}
+                              required
+                            />
+                          </label>
+                          {modal.type === 'product' ? (
+                            <label>
+                              Opening stock
+                              <input
+                                name="stock"
+                                type="number"
+                                min="0"
+                                defaultValue="0"
+                                required
+                              />
+                            </label>
+                          ) : (
+                            <label>
+                              Unit
+                              <SearchAddSelect
+                                name="unit"
+                                options={unitOptions}
+                                value={productUnitDraft}
+                                onChange={setProductUnitDraft}
+                                onAddOption={(val) =>
+                                  setCustomUnits((old) =>
+                                    old.some((x) => x.toLowerCase() === val.toLowerCase())
+                                      ? old
+                                      : [...old, val]
+                                  )
+                                }
+                                placeholder="Search or add unit..."
+                              />
+                            </label>
+                          )}
+                        </div>
+                        <div className="form-row">
+                          <label>
+                            Reorder level
+                            <input
+                              name="reorder"
+                              type="number"
+                              min="0"
+                              defaultValue={modal.product?.reorder ?? 10}
+                              required
+                            />
+                          </label>
+                          {modal.type === 'product' && (
+                            <label>
+                              Unit
+                              <SearchAddSelect
+                                name="unit"
+                                options={unitOptions}
+                                value={productUnitDraft}
+                                onChange={setProductUnitDraft}
+                                onAddOption={(val) =>
+                                  setCustomUnits((old) =>
+                                    old.some((x) => x.toLowerCase() === val.toLowerCase())
+                                      ? old
+                                      : [...old, val]
+                                  )
+                                }
+                                placeholder="Search or add unit..."
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {(modal.type === 'client' || modal.type === 'supplier') && (
+                      <>
+                        <label>
+                          {modal.type === 'client' ? 'Client / business name' : 'Supplier name'}
+                          <input name="name" required />
+                        </label>
+                        <div className="form-row">
+                          <label>
+                            Contact person
+                            <input name="contact" />
                           </label>
                           <label>
-                            Credit limit (₹)
-                            <input name="limit" type="number" min="0" defaultValue="0" />
+                            Mobile
+                            <input name="phone" type="tel" pattern="[+0-9 ()-]{7,20}" required />
                           </label>
                         </div>
-                      )}
-                    </>
-                  )}
-
-                  {modal.type === 'purchase' && (
-                    <>
-                      <label>
-                        Supplier
-                        <select name="supplier" required>
-                          {data.suppliers.map((s: Row) => (
-                            <option key={s.id}>{s.name}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label>
-                        Product
-                        <select name="product" required>
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <div className="form-row">
                         <label>
-                          Quantity
-                          <input name="qty" type="number" min="1" required />
+                          Email
+                          <input name="email" type="email" />
                         </label>
-                        <label>
-                          Unit purchase cost (₹)
-                          <input name="cost" type="number" min="0" step=".01" required />
-                        </label>
-                      </div>
-                      <p className="form-help">
-                        This creates an order. Stock updates when you receive the goods.
-                      </p>
-                    </>
-                  )}
-
-                  {modal.type === 'payment' && (
-                    <>
-                      <div className="payment-balance">
-                        <span>{modal.client.name}</span>
-                        <b>{money(modal.client.balance)} outstanding</b>
-                      </div>
-                      <label>
-                        Amount received (₹)
-                        <input
-                          name="amount"
-                          type="number"
-                          min=".01"
-                          step=".01"
-                          max={modal.client.balance}
-                          required
-                        />
-                      </label>
-                      <p className="form-help">
-                        Payments are allocated to the oldest unpaid invoices first.
-                      </p>
-                    </>
-                  )}
-
-                  {modal.type === 'user' && (
-                    <>
-                      <label>
-                        Full name
-                        <input name="name" required placeholder="e.g. Aisha Khan" />
-                      </label>
-                      <label>
-                        Email
-                        <input
-                          name="email"
-                          type="email"
-                          required
-                          placeholder="staff@izzahagencies.com"
-                        />
-                      </label>
-                      <label>
-                        Password
-                        <div className="password-wrap">
-                          <input
-                            name="password"
-                            type={showUserPass ? 'text' : 'password'}
-                            minLength={6}
-                            required
-                            placeholder="Minimum 6 characters"
-                          />
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            aria-label="Toggle password visibility"
-                            onClick={() => setShowUserPass(!showUserPass)}
-                          >
-                            {showUserPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                          </button>
+                        <div className="form-row">
+                          <label>
+                            City
+                            <input name="city" required />
+                          </label>
+                          <label>
+                            GSTIN (optional)
+                            <input
+                              name="gstin"
+                              pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
+                            />
+                          </label>
                         </div>
-                      </label>
-                      <label>
-                        Role
-                        <select name="role" defaultValue="Cashier">
-                          {rolesList.map((r) => (
-                            <option key={r}>{r}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <p className="form-help">
-                        {sbConfigured
-                          ? 'Creates a new team account with their workspace role and sign-in credentials.'
-                          : 'Saves locally until cloud database is configured.'}
-                      </p>
-                    </>
-                  )}
+                        <label>
+                          Address
+                          <textarea name="address" />
+                        </label>
+                        {modal.type === 'client' && (
+                          <div className="form-row">
+                            <label>
+                              Client type
+                              <select name="type">
+                                <option>Wholesale</option>
+                                <option>Retail</option>
+                                <option>Both</option>
+                              </select>
+                            </label>
+                            <label>
+                              Credit limit (₹)
+                              <input name="limit" type="number" min="0" defaultValue="0" />
+                            </label>
+                          </div>
+                        )}
+                      </>
+                    )}
 
-                  {modal.type === 'adjust' && (
-                    <>
-                      <p className="form-help">
-                        {modal.product.name} · Current stock: {modal.product.stock}{' '}
-                        {modal.product.unit || 'pcs'}
-                      </p>
-                      <label>
-                        Counted stock
-                        <input
-                          name="qty"
-                          type="number"
-                          min="0"
-                          defaultValue={modal.product.stock}
-                          required
-                        />
-                      </label>
-                      <label>
-                        Reason
-                        <textarea name="reason" required placeholder="e.g. Physical stock count" />
-                      </label>
-                    </>
-                  )}
+                    {modal.type === 'purchase' && (
+                      <>
+                        <label>
+                          Supplier
+                          <select name="supplier" required>
+                            {data.suppliers.map((s: Row) => (
+                              <option key={s.id}>{s.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Product
+                          <select name="product" required>
+                            {products.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="form-row">
+                          <label>
+                            Quantity
+                            <input name="qty" type="number" min="1" required />
+                          </label>
+                          <label>
+                            Unit purchase cost (₹)
+                            <input name="cost" type="number" min="0" step=".01" required />
+                          </label>
+                        </div>
+                        <p className="form-help">
+                          This creates an order. Stock updates when you receive the goods.
+                        </p>
+                      </>
+                    )}
 
-                  {error && (
-                    <div className="form-error" role="alert">
-                      {error}
+                    {modal.type === 'payment' && (
+                      <>
+                        <div className="payment-balance">
+                          <span>{modal.client.name}</span>
+                          <b>{money(modal.client.balance)} outstanding</b>
+                        </div>
+                        <label>
+                          Amount received (₹)
+                          <input
+                            name="amount"
+                            type="number"
+                            min=".01"
+                            step=".01"
+                            max={modal.client.balance}
+                            required
+                          />
+                        </label>
+                        <p className="form-help">
+                          Payments are allocated to the oldest unpaid invoices first.
+                        </p>
+                      </>
+                    )}
+
+                    {modal.type === 'user' && (
+                      <>
+                        <label>
+                          Full name
+                          <input name="name" required placeholder="e.g. Aisha Khan" />
+                        </label>
+                        <label>
+                          Email
+                          <input
+                            name="email"
+                            type="email"
+                            required
+                            placeholder="staff@izzahagencies.com"
+                          />
+                        </label>
+                        <label>
+                          Password
+                          <div className="password-wrap">
+                            <input
+                              name="password"
+                              type={showUserPass ? 'text' : 'password'}
+                              minLength={6}
+                              required
+                              placeholder="Minimum 6 characters"
+                            />
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label="Toggle password visibility"
+                              onClick={() => setShowUserPass(!showUserPass)}
+                            >
+                              {showUserPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                            </button>
+                          </div>
+                        </label>
+                        <label>
+                          Role
+                          <select name="role" defaultValue="Cashier">
+                            {rolesList.map((r) => (
+                              <option key={r}>{r}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <p className="form-help">
+                          {sbConfigured
+                            ? 'Creates a new team account with their workspace role and sign-in credentials.'
+                            : 'Saves locally until cloud database is configured.'}
+                        </p>
+                      </>
+                    )}
+
+                    {modal.type === 'adjust' && (
+                      <>
+                        <p className="form-help">
+                          {modal.product.name} · Current stock: {modal.product.stock}{' '}
+                          {modal.product.unit || 'pcs'}
+                        </p>
+                        <label>
+                          Counted stock
+                          <input
+                            name="qty"
+                            type="number"
+                            min="0"
+                            defaultValue={modal.product.stock}
+                            required
+                          />
+                        </label>
+                        <label>
+                          Reason
+                          <textarea name="reason" required placeholder="e.g. Physical stock count" />
+                        </label>
+                      </>
+                    )}
+
+                    {error && (
+                      <div className="form-error" role="alert">
+                        {error}
+                      </div>
+                    )}
+
+                    <div className="form-actions">
+                      <button type="button" className="btn" onClick={() => setModal(null)}>
+                        Cancel
+                      </button>
+                      <button className="btn primary" disabled={busy || imageUploading}>
+                        {busy
+                          ? 'Saving...'
+                          : modal.type === 'payment'
+                            ? 'Record payment'
+                            : modal.type === 'purchase'
+                              ? 'Create order'
+                              : modal.type === 'user'
+                                ? 'Create user'
+                                : modal.type === 'editProduct'
+                                  ? 'Save changes'
+                                  : 'Save ' + modal.type}
+                      </button>
                     </div>
-                  )}
-
-                  <div className="form-actions">
-                    <button type="button" className="btn" onClick={() => setModal(null)}>
-                      Cancel
-                    </button>
-                    <button className="btn primary" disabled={busy || imageUploading}>
-                      {busy
-                        ? 'Saving...'
-                        : modal.type === 'payment'
-                          ? 'Record payment'
-                          : modal.type === 'purchase'
-                            ? 'Create order'
-                            : modal.type === 'user'
-                              ? 'Create user'
-                              : modal.type === 'editProduct'
-                                ? 'Save changes'
-                                : 'Save ' + modal.type}
-                    </button>
-                  </div>
-                </form>
-              )}
+                  </form>
+                )}
 
               {modal.type === 'receive' && (
                 <>
@@ -4035,7 +4063,7 @@ function clearLegacySessionsAndCaches() {
       localStorage.setItem(AUTH_MIGRATION_KEY, AUTH_MIGRATION_VER);
 
       if ('caches' in window) {
-        caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => {});
+        caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => { });
       }
     }
   } catch {
@@ -4050,7 +4078,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js')
-      .then((reg) => reg.update().catch(() => {}))
-      .catch(() => {});
+      .then((reg) => reg.update().catch(() => { }))
+      .catch(() => { });
   });
 }
