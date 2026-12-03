@@ -550,3 +550,15 @@ export async function dbMarkAlertsRead(alertIds: string[]) {
   const { error } = await sb.from('read_alerts').upsert(alertIds.map(id => ({ alert_id: id })));
   if (error) throw error;
 }
+
+export async function dbClearBusinessData() {
+  const sb = getSupabase();
+  if (!sb) return;
+  const uuidTables = ['movements', 'payments', 'sales', 'purchases', 'products', 'clients', 'suppliers'];
+  for (const t of uuidTables) {
+    const { error } = await sb.from(t).delete().not('id', 'is', null);
+    if (error) throw error;
+  }
+  const { error: alertErr } = await sb.from('read_alerts').delete().neq('alert_id', '');
+  if (alertErr) throw alertErr;
+}

@@ -92,6 +92,7 @@ import {
   dbUpdateUser,
   dbSaveSettings,
   dbMarkAlertsRead,
+  dbClearBusinessData,
 } from './supabase';
 import './styles.css';
 
@@ -3051,9 +3052,9 @@ function App() {
                     <Download size={17} />
                     Download backup
                   </button>
-                  {!sbConfigured && (
+                  {['Owner', 'Admin'].includes(role) && (
                     <button className="text-btn danger" onClick={() => open('reset')}>
-                      Clear local workspace
+                      Clear test / business data
                     </button>
                   )}
                 </div>
@@ -4012,21 +4013,42 @@ function App() {
               {modal.type === 'reset' && (
                 <>
                   <p>
-                    This clears your local browser workspace records. Download a JSON backup from
-                    Settings first if needed.
+                    This permanently clears all products, sales, purchases, clients, suppliers,
+                    payments, and stock movements from your database. User accounts and business
+                    profile are kept. Download a JSON backup from Settings first if needed.
                   </p>
+                  {error && (
+                    <div className="form-error" role="alert">
+                      {error}
+                    </div>
+                  )}
                   <div className="form-actions">
-                    <button className="btn" onClick={() => setModal(null)}>
+                    <button className="btn" disabled={busy} onClick={() => setModal(null)}>
                       Keep my data
                     </button>
                     <button
                       className="btn danger-btn"
-                      onClick={() => {
-                        commit(emptyWorkspace(), 'Local workspace cleared.');
-                        setCart([]);
+                      disabled={busy}
+                      onClick={async () => {
+                        try {
+                          setBusy(true);
+                          setError('');
+                          if (sbConfigured) await dbClearBusinessData();
+                          const clean = {
+                            ...emptyWorkspace(),
+                            users: data.users,
+                            settings: data.settings,
+                          };
+                          setCart([]);
+                          commit(clean, 'All test and business records cleared.');
+                        } catch (err: any) {
+                          setError(err?.message || 'Could not clear database records.');
+                        } finally {
+                          setBusy(false);
+                        }
                       }}
                     >
-                      Clear workspace
+                      {busy ? 'Clearing...' : 'Clear all data'}
                     </button>
                   </div>
                 </>
