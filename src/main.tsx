@@ -483,17 +483,37 @@ function App() {
   const [productCategoryDraft, setProductCategoryDraft] = useState(defaultCategories[0]);
   const [productUnitDraft, setProductUnitDraft] = useState(defaultUnits[0]);
 
+  const DISMISSED_UPDATE_KEY = 'izzah-dismissed-update';
   const [install, setInstall] = useState<any>(null);
   const [online, setOnline] = useState(navigator.onLine);
   const [updateReady, setUpdateReady] = useState<string | null>(null);
-  const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(DISMISSED_UPDATE_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [updatingApp, setUpdatingApp] = useState(false);
 
   const notify = (s: string) => setToast(s);
 
+  const dismissUpdate = (ver: string | null) => {
+    if (ver) {
+      try {
+        localStorage.setItem(DISMISSED_UPDATE_KEY, ver);
+      } catch {
+        // ignore storage error
+      }
+      setDismissedVersion(ver);
+    }
+    setUpdateReady(null);
+  };
+
   async function applyAppUpdate() {
     setUpdatingApp(true);
     try {
+      localStorage.removeItem(DISMISSED_UPDATE_KEY);
       if (import.meta.env.DEV && updateReady) {
         sessionStorage.setItem('izzah-dev-commit', updateReady);
         await fetch('/__git-pull', { method: 'POST' }).catch(() => {});
@@ -630,6 +650,16 @@ function App() {
     const getDevCommitBaseline = () =>
       (import.meta.env.DEV ? sessionStorage.getItem('izzah-dev-commit') : '') || __APP_COMMIT__;
 
+    const triggerUpdateOnce = (ver: string) => {
+      if (!active || !ver) return;
+      try {
+        if (localStorage.getItem(DISMISSED_UPDATE_KEY) === ver) return;
+      } catch {
+        // ignore storage error
+      }
+      setUpdateReady((prev) => prev || ver);
+    };
+
     if (updateChannel) {
       updateChannel
         .on('broadcast', { event: 'deploy' }, ({ payload }: any) => {
@@ -637,12 +667,11 @@ function App() {
           const incomingVersion = String(payload?.version || incomingCommit || '');
           const baselineCommit = getDevCommitBaseline();
           if (
-            active &&
             incomingVersion &&
             incomingVersion !== __APP_VERSION__ &&
             incomingCommit !== baselineCommit
           ) {
-            setUpdateReady(incomingCommit || incomingVersion);
+            triggerUpdateOnce(incomingCommit || incomingVersion);
           }
         })
         .subscribe();
@@ -657,8 +686,8 @@ function App() {
             const { head, remote } = await res.json();
             const latestSha = remote || head || '';
             const baselineCommit = getDevCommitBaseline();
-            if (active && latestSha && baselineCommit && latestSha !== baselineCommit) {
-              setUpdateReady(latestSha);
+            if (latestSha && baselineCommit && latestSha !== baselineCommit) {
+              triggerUpdateOnce(latestSha);
               if (updateChannel && lastBroadcastSha !== latestSha) {
                 lastBroadcastSha = latestSha;
                 updateChannel
@@ -685,8 +714,8 @@ function App() {
               info?.commit &&
               typeof __APP_COMMIT__ !== 'undefined' &&
               info.commit !== __APP_COMMIT__;
-            if (active && (changedVersion || changedCommit)) {
-              setUpdateReady(String(info.commit || info.version));
+            if (changedVersion || changedCommit) {
+              triggerUpdateOnce(String(info.commit || info.version));
             }
           }
 
@@ -700,12 +729,11 @@ function App() {
             if (ghRes.ok) {
               const remoteSha = (await ghRes.text()).trim();
               if (
-                active &&
                 remoteSha &&
                 typeof __APP_COMMIT__ !== 'undefined' &&
                 remoteSha !== __APP_COMMIT__
               ) {
-                setUpdateReady(remoteSha);
+                triggerUpdateOnce(remoteSha);
               }
             }
           }
@@ -714,8 +742,8 @@ function App() {
         if ('serviceWorker' in navigator) {
           const reg = await navigator.serviceWorker.getRegistration();
           await reg?.update().catch(() => {});
-          if (active && reg?.waiting) {
-            setUpdateReady((prev) => prev || 'sw-' + Date.now());
+          if (reg?.waiting) {
+            triggerUpdateOnce('sw-waiting-' + __APP_VERSION__);
           }
         }
       } catch {
@@ -1491,31 +1519,57 @@ function App() {
     );
   }
 
+  useEffect(() => {
+    if (!updateReady || updateReady === dismissedVersion || updatingApp) return;
+    const autoCloseTimer = setTimeout(() => dismissUpdate(updateReady), 15000);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismissUpdate(updateReady);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(autoCloseTimer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [updateReady, dismissedVersion, updatingApp]);
+
   const updatePopup =
     updateReady && updateReady !== dismissedVersion ? (
-      <div className="update-popup" role="dialog" aria-live="polite" aria-label="Application update">
-        <div className="update-popup-icon">
-          <RefreshCw size={20} />
-        </div>
-        <div className="update-popup-body">
-          <b>Latest updates are available</b>
-          <p>A new version is ready. Update now to load the latest features and fixes.</p>
+      <div
+        className="update-popup-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-live="polite"
+        aria-label="Application update"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && !updatingApp) dismissUpdate(updateReady);
+        }}
+      >
+        <div className="update-popup">
+          <div className="update-popup-icon">
+            <RefreshCw size={28} />
+          </div>
+          <span className="eyebrow">NEW DEPLOYMENT READY</span>
+          <h2>Latest updates are available</h2>
+          <p>
+            A newer version of Izzah Business Hub is live. Update now to refresh the page and apply
+            the latest features and fixes.
+          </p>
           <div className="update-popup-actions">
             <button
               type="button"
-              className="btn small"
+              className="btn"
               disabled={updatingApp}
-              onClick={() => setDismissedVersion(updateReady)}
+              onClick={() => dismissUpdate(updateReady)}
             >
               Cancel
             </button>
             <button
               type="button"
-              className="btn primary small"
+              className="btn primary"
               disabled={updatingApp}
               onClick={applyAppUpdate}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={16} />
               {updatingApp ? 'Updating...' : 'Update'}
             </button>
           </div>
